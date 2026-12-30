@@ -322,3 +322,71 @@ send(read())
                     h.put(p, files, spec, lambda _: None)
                 self.assertIn(b"Checksum mismatch", p.stderr.read())
                 self.assertFalse((Path(cmd[-1]) / "ready").exists())
+
+
+class RunnerTests(unittest.TestCase):
+    def test_python_entry_on_synthetic_input(self):
+        import worker
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve() / RUN
+            for sub in ("logs", "results/" + RUN, "raw_data", "scripts"):
+                (root / sub).mkdir(parents=True)
+            entry = root / "scripts" / "custom.py"
+            entry.write_text(
+                """import os
+from pathlib import Path
+in_file=Path(os.environ['HORMEL_INPUT'])/'values.txt'
+target=Path(os.environ['HORMEL_OUTPUT'])/'sum.txt'
+target.write_text(str(sum(map(int,in_file.read_text().split()))))
+""",
+                encoding="utf-8",
+            )
+            inp = root / "raw_data" / "values.txt"
+            inp.write_text("3 5 7")
+            a = args(root)
+            a.demo = False
+            a.entry = entry
+            a.input = [inp]
+            files, spec = h.local_spec(a, RUN)
+            (root / "scripts" / "worker.py").write_bytes(
+                files["scripts/worker.py"].read_bytes()
+            )
+            (root / "job.json").write_text(json.dumps(spec))
+            (root / "ack").touch()
+            with patch.object(
+                worker,
+                "subprocess",
+                SimpleNamespace(
+                    check_output=lambda *a, **kw: "Offline device stub",
+                    run=subprocess.run,
+                    STDOUT=subprocess.STDOUT,
+                ),
+            ):
+                self.assertEqual(worker.run(root), 0)
+            self.assertEqual((root / "results" / RUN / "sum.txt").read_text(), "15")
+            self.assertEqual(json.loads((root / "done").read_text())["returncode"], 0)
+
+    def test_auto_release_no_extra_stop(self):
+        d = {
+            "status": "stopped",
+            "running_num": 0,
+            "starting_num": 0,
+            "finished_num": 1,
+        }
+        with (
+            patch.object(h, "deployment", return_value=d),
+            patch.object(h, "api") as api,
+        ):
+            h.finish(identity(), ID, lambda _: None, 22)
+            api.assert_not_called()
+
+    def test_platform_backend_loaded(self):
+        if sys.platform == "darwin":
+            from keyring.backends.macOS import Keyring as impl
+        elif sys.platform == "win32":
+            from keyring.backends.Windows import WinVaultKeyring as impl
+        else:
+            from keyring.backends.SecretService import Keyring as impl
+        with patch.object(impl, "priority", 1):
+            self.assertIsInstance(h.vault(), impl)
