@@ -28,7 +28,7 @@ PYTHON = "/opt/txgu-v2/env/bin/python"
 RUN = r"gpu-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}"
 UID = r"[0-9a-f]{15,32}"
 SERVICE = "Hormel-gpu/AutoDL-private/v1"
-CONFIG = Path.home() / ".hormel-gpu" / "lab.json"
+CONFIG = HERE.parent / "lab.json"
 ENDPOINTS = {
     "deployment",
     "deployment/list",
@@ -109,7 +109,9 @@ def private_input(prompt):
 def validate_profile(secret):
     require(
         set(secret) == {"token", "volume"}
-        and re.fullmatch("[0-9a-f]{64}", secret["volume"]),
+        and (
+            secret["volume"] is None or re.fullmatch("[0-9a-f]{64}", secret["volume"])
+        ),
         "Invalid volume ID",
     )
     require(re.fullmatch("[!-~]{8,2048}", secret["token"]), "Invalid token format")
@@ -143,8 +145,8 @@ def api(secret, endpoint, body, method="POST"):
         h.close()
 
 
-def login(profile, lab):
-    cfg = settings(lab)
+def login(profile):
+    settings(CONFIG)
     store = vault()
     require(
         not store.get_password(SERVICE, profile),
@@ -153,16 +155,10 @@ def login(profile, lab):
     secret = validate_profile(
         {
             "token": private_input("Your private AutoDL token: "),
-            "volume": private_input("Personal volume ID from bind_volume.py: "),
+            "volume": None,
         }
     )
     api(secret, "deployment/list", dict(page_index=1, page_size=1))
-    CONFIG.parent.mkdir(mode=0o700, exist_ok=True)
-    if CONFIG.exists():
-        require(settings(CONFIG) == cfg, "Local lab config differs, review separately")
-    else:
-        with CONFIG.open("x", encoding="utf-8") as f:
-            json.dump(vars(cfg), f, indent=2)
     store.set_password(SERVICE, profile, json.dumps(secret))
     print("Saved in system vault. Token accepted for listing only. No GPU requested.")
 
@@ -309,18 +305,70 @@ def verify_host(server_key, cfg):
     )
 
 
-def verify_mount(hello, uid, run, secret):
+def account_tag(secret, uid):
+    # uid is the ID of the new deployment, not the container ID.
+    d = deployment(secret, uid)
+    owner = d.get("uid")
+    require(type(owner) is int and owner > 0, "Missing AutoDL account identifier")
+    return hashlib.sha256(
+        f"Hormel-gpu:v2:private.autodl.com:{owner}".encode()
+    ).hexdigest()
+
+
+def verify_mount(hello, uid, run, secret, owner):
     require(
         hello.get("verified") == uid and hello.get("run") == run, "Identity mismatch"
     )
+    expected = secret["volume"]
+    actual = hello["volume"]
     require(
-        hmac.compare_digest(hello.get("volume", ""), secret["volume"]),
+        actual is None
+        or (isinstance(actual, str) and re.fullmatch("[a-f0-9]{64}", actual)),
+        "Invalid marker",
+    )
+    require(
+        expected is None
+        or (actual is not None and hmac.compare_digest(actual, expected)),
         "Personal volume mismatch. No input sent.",
+    )
+    require(
+        hello["owner"] is None or (actual is not None and hello["owner"] == owner),
+        "Personal volume belongs to a different account. No input sent.",
     )
 
 
+def confirm_volume(p, uid, run, secret, owner, profile, fetch, record):
+    hello = read(p)
+    verify_mount(hello, uid, run, secret, owner)
+    if hello["owner"] is None:
+        require(not fetch, "Initialize your volume with a regular job before recovery")
+        before = hello["volume"]
+        send(p, {"bind": run, "owner": owner})
+        hello = read(p)
+        verify_mount(hello, uid, run, secret, owner)
+        require(
+            before is None or before == hello["volume"], "Marker changed during binding"
+        )
+    require(hello["owner"] == owner and hello["volume"], "Binding was not confirmed")
+    if secret["volume"] is None:
+        store = vault()
+        current = validate_profile(json.loads(store.get_password(SERVICE, profile)))
+        pinned = dict(secret, volume=hello["volume"])
+        require(
+            current == secret or current == pinned, "Profile changed during binding"
+        )
+        store.set_password(SERVICE, profile, json.dumps(pinned))
+        require(
+            json.loads(store.get_password(SERVICE, profile)) == pinned,
+            "Could not save binding",
+        )
+        secret.update(pinned)
+        record("Saved personal volume binding in the system vault")
+    send(p, {"volume_ok": run})
+
+
 @contextlib.contextmanager
-def channel(cfg, c, run, route, secret, fetch, record):
+def channel(cfg, c, run, route, secret, fetch, record, owner, profile):
     import paramiko
 
     addr = target(cfg, c, route)
@@ -352,7 +400,9 @@ def channel(cfg, c, run, route, secret, fetch, record):
                     "-I",
                     "-B",
                     "-c",
-                    (HERE / "transfer.py").read_text(encoding="utf-8")
+                    (HERE / "bind_volume.py").read_text(encoding="utf-8")
+                    + "\n"
+                    + (HERE / "transfer.py").read_text(encoding="utf-8")
                     + "\nmain(*sys.argv[1:])",
                     run,
                     c["uuid"],
@@ -365,10 +415,8 @@ def channel(cfg, c, run, route, secret, fetch, record):
                 stdout=ch.makefile("rb", 65536),
                 channel=ch,
             )
-            hello = read(p)
-            verify_mount(hello, c["uuid"], run, secret)
+            confirm_volume(p, c["uuid"], run, secret, owner, profile, fetch, record)
             record("Verified container identity and personal volume, route " + route)
-            send(p, {"volume_ok": run})
             yield p
 
 
@@ -523,9 +571,8 @@ def execute(a):
         os.umask(0o077)
     require(re.fullmatch("[A-Za-z0-9_-]{1,48}", a.profile), "Invalid profile label")
     if a.login:
-        require(not a.submit and a.lab, "Use --login --lab PATH without --submit")
-        return login(a.profile, a.lab)
-    require(not a.lab, "--lab is for --login only")
+        require(not a.submit, "Use --login without --submit")
+        return login(a.profile)
     if a.status:
         require(
             not a.submit and re.fullmatch(UID, a.status),
@@ -652,7 +699,10 @@ def execute(a):
                 )
             }
         )
-        with channel(cfg, c, run, a.route, secret, a.fetch, record) as p:
+        owner = account_tag(secret, uid)
+        with channel(
+            cfg, c, run, a.route, secret, a.fetch, record, owner, a.profile
+        ) as p:
             if not a.fetch:
                 p.channel.settimeout(a.upload)
                 put(p, files, spec, record)
@@ -683,9 +733,6 @@ def main():
     )
     group.add_argument("--status", help="Read status of a deployment ID")
     parser.add_argument("--profile", default="student")
-    parser.add_argument(
-        "--lab", type=Path, help="Administrator supplied lab config for login"
-    )
     parser.add_argument("--route", choices=["campus", "gateway"], default="gateway")
     parser.add_argument("--input", type=Path, action="append", default=[])
     parser.add_argument("--support", type=Path, action="append", default=[])

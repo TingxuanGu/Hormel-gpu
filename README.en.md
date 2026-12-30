@@ -4,7 +4,7 @@
 
 Use `$hormel-gpu` in Codex to run a local Python job on your lab's AutoDL private cloud. Review the file list and cost estimate before requesting one shared GPU. The job saves results on your personal volume, downloads and verifies them on your computer, then checks that the temporary container has stopped.
 
-> **Start with step 1.** The local preview needs no Token, uploads no files and uses no AutoDL credit. A live run requires a lab account, sufficient credit and a separate `lab.json` from your administrator. This public repository provides no compute access, accounts, model weights or private connection settings.
+> **The only credential you enter is your own AutoDL developer Token.** The skill includes the lab's [lab.json](skills/hormel-gpu/lab.json). Installation and local previews require no Token, upload no job data and request no GPU. Live jobs require lab membership, available credit and network access.
 
 ## 1. Install on your computer
 
@@ -43,45 +43,29 @@ cd Hormel-gpu
 
 Look for `Dry run. No network or credential access.` to confirm the local preview worked. Type `$hormel-gpu` in Codex. If the skill does not appear, restart Codex. If you already installed it in `~/.codex/skills/hormel-gpu`, keep that location and adjust the commands below instead of installing another copy.
 
-## 2. Bind your personal volume in your regular AutoDL instance
+## 2. Sign in once on your computer
 
-Do this once. Sign in to [AutoDL private cloud](https://private.autodl.com/) with your own account, select your lab and start your own regular instance. CPU-only mode is sufficient. Normal instance charges apply while it is running.
-
-1. Open **JupyterLab**, choose a folder in the file browser and click **Upload**. Select only [bind_volume.py](skills/hormel-gpu/scripts/bind_volume.py) from the repository you downloaded.
-2. Open a **Terminal** in that folder and run the command below. If the file is missing, check your location with `pwd` and `ls`.
-3. Copy the **64 hexadecimal characters** after `Personal volume ID:` for step 3. You can now stop your regular instance. It can stay off during normal elastic jobs.
-
-```sh
-python3 bind_volume.py
-```
-
-The script creates a random marker on the mounted `/root/autodl-fs` volume. Subsequent runs read the existing marker. Before uploading, the skill compares the volume ID with the one you saved. Stop and contact your administrator if the mount is missing, the ID differs or two accounts report the same ID.
-
-## 3. Save your own Token on your computer
-
-Get `lab.json` from your administrator and verify its source and SSH fingerprint. The examples assume the file is in your Downloads folder. Adjust the path if necessary. **Keep your Token out of this file, chat, command arguments and messages to other people.**
-
-1. Sign in to your AutoDL private cloud account. Go to **Settings → Developer Token → Add Token** (设置 → 开发者 Token → 新增 Token). Copy the new Token. If you cannot find the option, ask your administrator to check your membership permissions.
-2. Run the appropriate command in **a terminal on your own computer**. Do not run login in JupyterLab or a chat window.
-3. At `Your private AutoDL token:`, paste your Token and press Enter. At `Personal volume ID from bind_volume.py:`, paste the ID from step 2 and press Enter. Both inputs stay hidden.
+1. Sign in to [AutoDL private cloud](https://private.autodl.com/) with your own account, select your lab and open **Settings → Developer Token → Add Token** (设置 → 开发者 Token → 新增 Token). Create and copy your Token. Ask your administrator about member permissions if the option is missing.
+2. In **a terminal on your own computer**, run the command for your operating system. You do not need to start a regular instance, upload a setup script or enter a volume ID.
+3. At `Your private AutoDL token:`, paste your Token and press Enter. Input stays hidden. **Keep the Token out of chat, command arguments, source code and the public lab.json. Never send it to another person.**
 
 **Windows PowerShell**
 
 ```powershell
 $dst = Join-Path $HOME '.agents/skills/hormel-gpu'
-& "$dst/.venv/Scripts/python.exe" -I -B "$dst/scripts/hormel.py" --login --lab "$HOME/Downloads/lab.json"
+& "$dst/.venv/Scripts/python.exe" -I -B "$dst/scripts/hormel.py" --login
 ```
 
 **macOS / Linux**
 
 ```sh
 dst="$HOME/.agents/skills/hormel-gpu"
-"$dst/.venv/bin/python" -I -B "$dst/scripts/hormel.py" --login --lab "$HOME/Downloads/lab.json"
+"$dst/.venv/bin/python" -I -B "$dst/scripts/hormel.py" --login
 ```
 
-`Saved in system vault` confirms that the credentials were saved and the deployment list was accessible. No GPU has been requested. The Token and volume ID are stored in Windows Credential Manager, macOS Keychain or Linux Secret Service. Linux requires an active D-Bus session and an unlocked keyring. Connection settings are stored separately in `~/.hormel-gpu/lab.json`.
+`Saved in system vault` confirms that the credentials were saved and the deployment list was accessible. No GPU has been requested and nothing has been written to the personal volume. The Token is stored in Windows Credential Manager, macOS Keychain or Linux Secret Service. Linux requires an active D-Bus session and an unlocked keyring.
 
-## 4. Run your first job in Codex
+## 3. Run your first job in Codex
 
 Open your project folder in Codex. Choose the route explicitly. The skill does not switch routes automatically.
 
@@ -98,6 +82,8 @@ Open your project folder in Codex. Choose the route explicitly. The skill does n
 
 > Submit the job once using the settings I just reviewed. Check the CUDA output, file checksums and container shutdown. Tell me where to find the local results.
 
+**The first submitted job binds your volume automatically.** The skill verifies the SSH host key, container ID and personal mount. It creates or checks a random volume marker and an account marker in the volume root, then saves the volume digest in your local credential store. Uploads start only after verification. No extra container is needed. Existing installations check the previous volume marker first. A conflicting account or a changed volume stops the transfer.
+
 The demo uses synthetic data and relies on Geneformer, scGPT and R in the lab's v2 image. A successful `summary.json` reports `458` for `squares` and results for both models. Labs using another image should adapt the interpreter path and demo dependencies first.
 
 **For your own project**, try this prompt:
@@ -106,7 +92,7 @@ The demo uses synthetic data and relies on Geneformer, scGPT and R in the lab's 
 
 Your Python script reads files by their original names from `HORMEL_INPUT` and writes at least one regular file to `HORMEL_OUTPUT`. The current run ID is in `HORMEL_RUN_ID`. Supporting scripts are placed beside the entry script. The container can read your entire personal volume. Run only trusted code and upload only data you are authorized to process.
 
-## 5. Check results, charges and shutdown
+## 4. Check results, charges and shutdown
 
 | Check | Where to look |
 | --- | --- |
@@ -125,8 +111,9 @@ Default limits are 90 seconds for upload, 165 seconds for computation, 70 second
 - **SSH fingerprint or volume mismatch**. Ask your administrator to check the configuration and mount. Do not bypass the check.
 - **Timeout or lost connection**. Find the deployment name in `submission.json` and check the console before retrying. Ask Codex to run `--status DEPLOYMENT_ID` if you have the ID. If the job has finished but the deployment is still running, verify its ID before stopping it.
 - **Recover results**. Read completed results from the personal volume in your regular instance, or preview recovery with `--fetch RUN_ID --out NEW_DIRECTORY`. Adding `--submit` requests another billed GPU container to retrieve files without recomputing.
-- **Administrator configuration**. Provide `lab.json` separately with `machine`, `image`, `gateway`, `campus`, `port_min`, `port_max` and `fingerprint`. Recheck the Ed25519 host key's SHA-256 fingerprint after host or image changes. Keep connection settings, credentials and job outputs out of version control.
-- **Verification scope**. GitHub Actions runs offline checks on all three platforms. Verify actual member billing, cross-account volume isolation and GPU release in your tenant using the [acceptance checklist in Chinese](ACCEPTANCE.md). Start with synthetic data.
+- **Upgrading**. Keep your existing credentials and virtual environment. Update `lab.json`, `scripts/`, `agents/` and `SKILL.md` together in the original skill directory. No new login is required. The old `--lab` argument has been removed.
+- **Shared settings**. The bundled [lab.json](skills/hormel-gpu/lab.json) contains machine and image IDs, both network routes, the port range and the SSH public key fingerprint. Install from a trusted source. Administrators should recheck the fingerprint after host or image changes. Keep personal credentials, job data and logs out of version control.
+- **Verification scope**. First use depends on AutoDL mounting an isolated directory for the correct account. Markers detect changes but cannot enforce server-side isolation. GitHub Actions runs offline checks on three platforms. A synthetic run with the creator account verified first binding, computation, download and release. Member billing and isolation between accounts still need [tenant checks](ACCEPTANCE.md).
 
 </details>
 

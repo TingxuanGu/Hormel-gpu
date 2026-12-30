@@ -1,0 +1,9 @@
+{
+  "machine": "0100478abc",
+  "image": "base-image-036bab1f9a69",
+  "gateway": "lab2.heiyu.space",
+  "campus": "10.177.6.199",
+  "port_min": 20000,
+  "port_max": 20039,
+  "fingerprint": "SHA256:liZ36vNCsNcNdXeWs4f+g5ZIhPM/ZihP834vxs8Ulqc"
+}

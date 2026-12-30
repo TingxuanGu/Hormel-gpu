@@ -69,7 +69,7 @@ class SecureChannel(unittest.TestCase):
                     f = ch.makefile("rb")
                     ch.sendall(
                         json.dumps(
-                            dict(verified=CONTAINER, run=RUN, volume=VOL)
+                            dict(verified=CONTAINER, run=RUN, volume=VOL, owner=VOL)
                         ).encode()
                         + b"\n"
                     )
@@ -85,7 +85,15 @@ class SecureChannel(unittest.TestCase):
         thread.start()
         with patch.object(socket, "create_connection", return_value=client):
             with h.channel(
-                cfg, mock_container(), RUN, "gateway", identity(), False, lambda _: None
+                cfg,
+                mock_container(),
+                RUN,
+                "gateway",
+                identity(),
+                False,
+                lambda _: None,
+                VOL,
+                "student",
             ) as p:
                 p.stdin.write(payload)
                 self.assertEqual(p.stdout.read(len(payload)), payload[::-1])

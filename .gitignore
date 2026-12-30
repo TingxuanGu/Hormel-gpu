@@ -9,6 +9,7 @@ __pycache__/
 *.log
 *.local.*
 lab.json
+!skills/hormel-gpu/lab.json
 outputs/
 runs/
 secrets/

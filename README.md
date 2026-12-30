@@ -4,7 +4,7 @@
 
 用 `$hormel-gpu` 在 Codex 里把本地 Python 任务交给课题组的 AutoDL 私有云。你先看文件清单和费用估计，确认后再申请一张共享 GPU。任务把结果保存在个人盘，校验后下载到电脑，最后检查弹性容器是否已停止。
 
-> **第一次用，先试第 1 步。** 安装后的本地预览不需要 Token，不上传文件，也不扣 AutoDL 额度。真正计算需要课题组账号、可用额度和管理员单独提供的 `lab.json`。公开仓库不提供算力、账号、模型权重或实验室连接配置。
+> **学生只需配置自己的 AutoDL 开发者 Token。** 课题组的 [lab.json](skills/hormel-gpu/lab.json) 已随技能提供。安装和本地预览不需要 Token，不上传数据，也不申请 GPU。正式计算需要课题组成员权限、可用额度和相应的网络访问权限。
 
 ## 1. 在自己的电脑上安装
 
@@ -43,45 +43,29 @@ cd Hormel-gpu
 
 最后出现 `Dry run. No network or credential access.` 表示本地预览成功。打开 Codex 输入 `$hormel-gpu`，如果找不到，重启 Codex。若已装在旧目录 `~/.codex/skills/hormel-gpu`，请沿用原路径并相应修改后续命令，避免重复安装。
 
-## 2. 在自己的 AutoDL 普通实例里绑定个人盘
+## 2. 在自己的电脑上登录一次
 
-只需做一次。先用自己的账号登录 [AutoDL 私有云](https://private.autodl.com/)，进入课题组，启动本人的普通实例。可以选无卡模式，普通实例开机按平台规则计费。
-
-1. 打开实例的 **JupyterLab**，在左侧文件区选一个目录，点击上传，选择刚下载的 [bind_volume.py](skills/hormel-gpu/scripts/bind_volume.py)。只需要上传这个文件。
-2. 在该目录打开 **Terminal**，执行下方命令。若提示找不到文件，先用 `pwd` 和 `ls` 确认当前目录。
-3. 复制 `Personal volume ID:` 后的 **64 个十六进制字符**，下一步要用。完成后可以关停普通实例，日常弹性计算无需将它开着。
-
-```sh
-python3 bind_volume.py
-```
-
-这个脚本在挂载的 `/root/autodl-fs` 创建随机标记，再次运行会读取同一标记。后续上传前会比对个人盘 ID。若未挂载、标记不匹配，或不同账号得到相同 ID，请停止并联系管理员。
-
-## 3. 在自己的电脑上配置个人 Token
-
-先向管理员领取 `lab.json`，确认文件来源和 SSH 指纹。以下命令假设它在本机的下载目录，若位置不同请改路径。**不要把 Token 写入这个文件，也不要发给 Codex、管理员或同学。**
-
-1. 登录自己的 AutoDL 私有云账号，打开 **设置 → 开发者 Token → 新增 Token**，复制刚创建的 Token。找不到入口时请管理员检查成员权限。
-2. 回到**自己电脑的终端**运行对应命令。不要在 JupyterLab 或聊天窗口执行登录。
-3. 看到 `Your private AutoDL token:` 时粘贴 Token 并回车。看到 `Personal volume ID from bind_volume.py:` 时粘贴第 2 步的 ID 并回车。两次输入都不会回显。
+1. 用自己的账号登录 [AutoDL 私有云](https://private.autodl.com/)，进入课题组，在 **设置 → 开发者 Token → 新增 Token** 创建并复制自己的 Token。找不到入口时请管理员检查成员权限。
+2. 回到 **自己电脑的终端**，按系统选择下方命令。无需另开普通实例、上传绑定脚本或输入个人盘 ID。
+3. 出现 `Your private AutoDL token:` 时，粘贴 Token 并按回车。输入不会回显。**不要把 Token 发给 Codex、管理员或同学，也不要写进命令行参数、代码或公开的 lab.json。**
 
 **Windows PowerShell**
 
 ```powershell
 $dst = Join-Path $HOME '.agents/skills/hormel-gpu'
-& "$dst/.venv/Scripts/python.exe" -I -B "$dst/scripts/hormel.py" --login --lab "$HOME/Downloads/lab.json"
+& "$dst/.venv/Scripts/python.exe" -I -B "$dst/scripts/hormel.py" --login
 ```
 
 **macOS / Linux**
 
 ```sh
 dst="$HOME/.agents/skills/hormel-gpu"
-"$dst/.venv/bin/python" -I -B "$dst/scripts/hormel.py" --login --lab "$HOME/Downloads/lab.json"
+"$dst/.venv/bin/python" -I -B "$dst/scripts/hormel.py" --login
 ```
 
-出现 `Saved in system vault` 表示凭证已保存，部署列表查询通过。此时尚未申请 GPU。Token 和个人盘 ID 存放在 Windows 凭据管理器、macOS 钥匙串或 Linux Secret Service 中。Linux 需要可用的 D-Bus 会话和已解锁的密钥环。实验室配置另存于 `~/.hormel-gpu/lab.json`。
+出现 `Saved in system vault` 表示凭证已保存，部署列表查询通过。此时尚未申请 GPU 或写入个人盘。Token 存放在 Windows 凭据管理器、macOS 钥匙串或 Linux Secret Service 中。Linux 需要可用的 D-Bus 会话和已解锁的密钥环。
 
-## 4. 在 Codex 里运行第一个任务
+## 3. 在 Codex 里运行第一个任务
 
 在 Codex 中打开自己的项目目录。选择一条网络路径，程序不会自动切换。
 
@@ -98,6 +82,8 @@ dst="$HOME/.agents/skills/hormel-gpu"
 
 > 按刚才预览的参数提交一次。完成后核对 CUDA 结果、文件校验值和容器停止状态，告诉我本地结果目录。
 
+**首次绑定在这次提交里自动完成。** 技能会检查 SSH 主机指纹、容器编号和个人盘挂载，再在个人盘根目录创建或核对随机标记与账号标记，把个人盘摘要保存到本机凭证库。通过检查后才会上传文件。不需要额外启动一台容器。若机器已有旧版绑定，会先核对原标记。后续任务发现个人盘不一致或已绑定到其他账号时，会在传输前停止。
+
 内置演示使用合成数据，依赖课题组 v2 镜像中的 Geneformer、scGPT 和 R 环境。成功时 `summary.json` 中的 `squares` 应为 `458`，并列出两种模型的结果。若其他实验室采用不同镜像，需先适配解释器路径与演示依赖。
 
 **换成自己的任务时**，可以这样说：
@@ -106,7 +92,7 @@ dst="$HOME/.agents/skills/hormel-gpu"
 
 脚本通过 `HORMEL_INPUT` 读取按原文件名上传的输入，通过 `HORMEL_OUTPUT` 写出至少一个普通文件，`HORMEL_RUN_ID` 是本次编号。辅助脚本与入口放在同一目录。容器可以访问本人整个个人盘，只运行可信脚本，不上传未经授权的数据。
 
-## 5. 查结果、费用与释放状态
+## 4. 查结果、费用与释放状态
 
 | 要核对什么 | 在哪里看 |
 | --- | --- |
@@ -125,8 +111,9 @@ dst="$HOME/.agents/skills/hormel-gpu"
 - **SSH 指纹或个人盘不匹配**。请管理员核对配置和挂载，不要跳过检查。
 - **创建超时或网络中断**。先按 `submission.json` 的部署名称在平台查看，避免重复提交。也可让 Codex 用 `--status 部署编号` 查询。若资源仍在运行且任务已结束，核对编号后停止该部署。
 - **补取结果**。已完成的结果可在本人的普通实例里从个人盘读取。也能用 `--fetch 运行编号 --out 新目录` 预览。再加 `--submit` 会申请新的计费单卡，仅取文件，不重算。
-- **管理员配置**。单独提供 `lab.json`，包括 `machine`、`image`、`gateway`、`campus`、`port_min`、`port_max`、`fingerprint`。更换机器或镜像后重新核对 Ed25519 主机密钥的 SHA-256 指纹。不要将连接配置、凭证或任务产物提交到仓库。
-- **验证范围**。GitHub Actions 检查三个系统的离线行为。普通成员实际扣费、跨账号隔离和 GPU 释放仍需在目标租户按[验收清单](ACCEPTANCE.md)核实。请先用合成数据确认这些行为。
+- **升级旧版**。保留现有凭证和虚拟环境，将新版的 `lab.json`、`scripts/`、`agents/` 和 `SKILL.md` 一起更新到原技能目录。无需再次登录。旧版 `--lab` 参数已移除。
+- **共用配置**。技能读取随安装包提供的 [lab.json](skills/hormel-gpu/lab.json)，包含主机和镜像编号、两条连接路径、端口范围和 SSH 公钥指纹。使用可信来源安装。更换机器或镜像后请管理员重新核对指纹。不要将个人凭证、任务数据或运行日志提交到仓库。
+- **验证范围**。首次绑定依赖 AutoDL 正确地为当前账号挂载独立目录。标记用于发现变更，不能代替服务器的用户隔离。GitHub Actions 运行三平台离线测试。已用创建者账号和合成数据验证首次绑定、计算、回传与释放。普通成员的扣费归属和跨账号隔离仍需按[验收清单](ACCEPTANCE.md)核实。
 
 </details>
 

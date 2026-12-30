@@ -10,8 +10,11 @@ import subprocess
 import sys
 import time
 
+# Remote python -c receives both modules together, with no file installation.
+if __name__ != "__main__":
+    from bind_volume import check_mount, inspect_volume, bind
+
 VOLUME = Path("/root/autodl-fs")
-MARK = ".hormel-gpu-volume-v1"
 BASE = VOLUME / "Hormel-GPU"
 
 
@@ -109,24 +112,23 @@ def main(run, uid, mode):
     ):
         raise RuntimeError("Unexpected container identity")
     subprocess.run(["mountpoint", "-q", str(VOLUME)], check=True)
-    marker = VOLUME / MARK
-    if (
-        not marker.is_file()
-        or marker.is_symlink()
-        or marker.stat().st_size != 32
-        or BASE.resolve() != BASE
-    ):
-        raise RuntimeError("Unexpected personal volume")
+    check_mount(VOLUME, Path("/proc/self/mountinfo").read_text())
+    if BASE.resolve() != BASE:
+        raise RuntimeError("Unsafe task directory")
     root = BASE / run
-    send(
-        {
-            "verified": uid,
-            "run": run,
-            "volume": hashlib.sha256(marker.read_bytes()).hexdigest(),
-        }
-    )
-    if read() != {"volume_ok": run}:
-        raise RuntimeError("Missing local volume confirmation")
+    state = inspect_volume(VOLUME)
+    send({"verified": uid, "run": run, **state})
+    answer = read()
+    if mode == "run" and answer.get("bind") == run and state["owner"] is None:
+        state = bind(VOLUME, answer["owner"], state)
+        send({"verified": uid, "run": run, **state})
+        answer = read()
+    if (
+        answer != {"volume_ok": run}
+        or state["owner"] is None
+        or inspect_volume(VOLUME) != state
+    ):
+        raise RuntimeError("Missing volume confirmation or changed mount")
     if mode == "run":
         receive(root, read())
     transmit(root)

@@ -69,7 +69,6 @@ def args(tmp):
         arg=[],
         demo=True,
         profile="student",
-        lab=None,
         login=False,
         status=None,
         fetch=None,
@@ -104,17 +103,26 @@ class Checks(unittest.TestCase):
     def test_account_mismatch_before_send(self):
         with self.assertRaisesRegex(RuntimeError, "volume mismatch"):
             h.verify_mount(
-                dict(verified=CONTAINER, run=RUN, volume="b" * 64),
+                dict(verified=CONTAINER, run=RUN, volume="b" * 64, owner=VOL),
                 CONTAINER,
                 RUN,
                 identity(),
+                VOL,
             )
         with self.assertRaisesRegex(RuntimeError, "Identity"):
             h.verify_mount(
-                dict(verified="other", run=RUN, volume=VOL), CONTAINER, RUN, identity()
+                dict(verified="other", run=RUN, volume=VOL, owner=VOL),
+                CONTAINER,
+                RUN,
+                identity(),
+                VOL,
             )
         h.verify_mount(
-            dict(verified=CONTAINER, run=RUN, volume=VOL), CONTAINER, RUN, identity()
+            dict(verified=CONTAINER, run=RUN, volume=VOL, owner=VOL),
+            CONTAINER,
+            RUN,
+            identity(),
+            VOL,
         )
 
     def test_marker(self):
@@ -124,8 +132,11 @@ class Checks(unittest.TestCase):
             b = root / "b"
             a.mkdir()
             b.mkdir()
-            self.assertEqual(bind_volume.bind(a), bind_volume.bind(a))
-            self.assertNotEqual(bind_volume.bind(a), bind_volume.bind(b))
+            first = bind_volume.bind(a, VOL, bind_volume.inspect_volume(a))
+            self.assertEqual(first, bind_volume.bind(a, VOL, first))
+            self.assertNotEqual(
+                first, bind_volume.bind(b, VOL, bind_volume.inspect_volume(b))
+            )
 
     def test_paths(self):
         for f in ("..", "../x", "/tmp/x", "x/../../y"):
@@ -266,14 +277,16 @@ class Checks(unittest.TestCase):
             patch.object(h, "settings", return_value=mock_cfg()),
             patch.object(h, "api", return_value={}),
             patch.object(
-                h, "private_input", side_effect=["a" * 20, VOL, "b" * 20, "b" * 64]
-            ),
+                h, "private_input", side_effect=["a" * 20, "b" * 20]
+            ) as prompts,
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            h.login("first", None)
-            h.login("second", None)
+            h.login("first")
+            h.login("second")
             self.assertNotEqual(h.get_secret("first"), h.get_secret("second"))
-            self.assertNotIn("token", h.CONFIG.read_text())
+            self.assertEqual(prompts.call_count, 2)
+            self.assertIsNone(h.get_secret("first")["volume"])
+            self.assertFalse(h.CONFIG.exists())
             with self.assertRaises(RuntimeError):
                 h.get_secret("unknown")
 
