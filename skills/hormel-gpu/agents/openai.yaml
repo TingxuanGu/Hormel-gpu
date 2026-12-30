@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hormel-gpu 弹性计算"
+  short_description: "用个人 AutoDL 额度申请单卡，校验上传、结果回传与资源释放"
+  default_prompt: "用 $hormel-gpu 预览指定脚本的数据、费用上限和输出，经授权后使用我的个人账号计算并取回结果。"
